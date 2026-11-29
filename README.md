@@ -218,10 +218,10 @@ Ainda não testados: o veredito com outros tipos de bug e com reenvios que conti
 Este projeto foi desenvolvido com apoio do Claude (Anthropic) como assistente de programação.
 
 **Onde a IA ajudou**
-- Estrutura inicial do backend em FastAPI, a partir do protótipo da Sprint 1.
+- Estrutura inicial do backend em FastAPI.
 - Redação do prompt restritivo e da camada que remove código das respostas.
 - Integração com a API do Gemini, incluindo tratamento de erros, novas tentativas e modelo reserva.
-- Rascunho do README, dos arquivos de configuração e dos slides da Etapa 2.
+- Rascunho do README, dos arquivos de configuração.
 
 **O que foi feito pelo autor**
 - Definição do problema, da visão do produto e dos 3 níveis de ajuda (Sprint 1).
