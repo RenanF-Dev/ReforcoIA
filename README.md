@@ -41,7 +41,7 @@ ReforcoIA/
 ├── frontend/           # interface web (consome a API)
 │   ├── index.html      # estrutura da tela
 │   ├── app.js          # lógica: chamadas à API e renderização
-│   └── styles.css      # estilos complementares
+│   └── styles.css      # tema visual (terminal fósforo) e realce do código
 ├── requirements.txt    # dependências Python
 ├── .env.example        # modelo de configuração (sem segredos)
 ├── .gitignore          # impede o envio do .env
@@ -74,16 +74,55 @@ python -m uvicorn backend:app --port 8000
 
 - Verificação: <http://localhost:8000/api/saude> deve mostrar `"ia_configurada": true`.
 - Documentação interativa (Swagger): <http://localhost:8000/docs>
+- Versão publicada, sem instalar nada: veja a seção [Publicação (Render)](#publicação-render).
 - Depois de editar o `.env`, reinicie o servidor (`Ctrl+C` e suba de novo).
 
 ### Abrindo a interface
 
-Com o servidor rodando, abra o arquivo `frontend/index.html` no navegador (duplo clique). Não há nada para instalar: a tela usa Tailwind, as fontes e os ícones via CDN, então é preciso estar online.
+Com o servidor rodando, abra o arquivo `frontend/index.html` no navegador (duplo clique). Não há nada para instalar: a tela usa só HTML, CSS e JavaScript simples. A fonte e a biblioteca de realce de sintaxe (highlight.js) vêm de CDN, então é preciso estar online para ver o visual completo.
 
 - O canto superior direito mostra o estado da conexão: **API online** (com o modelo em uso), **IA sem chave** ou **API offline**.
-- Se o servidor estiver em outra porta que não a 8000, ajuste a constante `API_URL` no início de `frontend/app.js`.
+- O endereço do backend é escolhido sozinho em `frontend/app.js`: aberta em `localhost` a tela usa `http://localhost:8000`; em qualquer outro lugar (arquivo aberto direto ou site publicado) usa o backend do Render. Para outra porta local, ajuste `API_LOCAL`.
 
 Uso: cole o código e, se tiver, a mensagem do terminal; clique em **Analisar Código** (ou `Ctrl + Enter`). A análise começa no nível 1. Use os botões 1, 2 e 3 ou **Aumentar Nível de Ajuda** para liberar dica e aprofundamento, e **Já resolvi o bug** para encerrar a sessão.
+
+## Publicação (Render)
+
+O projeto está publicado no [Render](https://render.com) no plano gratuito e pode ser acessado de qualquer computador, sem instalar nada:
+
+| Parte | Tipo no Render | Endereço |
+|---|---|---|
+| Interface | Static Site (`reforcoia-app`) | <https://reforcoia-app.onrender.com> |
+| API | Web Service (`reforcoia`) | <https://reforcoia.onrender.com> (documentação em `/docs`, saúde em `/api/saude`) |
+
+Os dois serviços são ligados ao repositório do GitHub: a cada `git push` na branch `main`, o Render publica a versão nova sozinho (cerca de 30 segundos para a interface, 1 a 2 minutos para a API).
+
+**Configuração do serviço da API (Web Service)**
+
+| Campo | Valor |
+|---|---|
+| Linguagem | Python 3 |
+| Build Command | `pip install -r requirements.txt` |
+| Start Command | `uvicorn backend:app --host 0.0.0.0 --port $PORT` |
+| Instance Type | Free |
+| Variáveis de ambiente | `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_MODEL_RESERVA` |
+
+A chave do Gemini é cadastrada no painel do Render, em *Environment*. Ela **não** vai para o Git, e o `.env` continua só no computador local.
+
+**Configuração da interface (Static Site)**
+
+| Campo | Valor |
+|---|---|
+| Branch | `main` |
+| Build Command | vazio |
+| Publish Directory | `frontend` |
+
+A interface escolhe sozinha o backend: em `localhost` usa o servidor local, em qualquer outro endereço usa o da API no Render (constantes `API_LOCAL` e `API_PUBLICA` no início de `frontend/app.js`).
+
+**Avisos sobre o plano gratuito**
+- Após 15 minutos sem acesso, a API "dorme" e o primeiro uso seguinte demora cerca de 1 minuto para acordar. Ao apresentar o projeto, abra o link um pouco antes.
+- As sessões ficam em memória: quando a API reinicia ou dorme, as análises anteriores se perdem (o aluno só precisa analisar o código de novo).
+- Qualquer pessoa com o link usa a cota gratuita da chave do Gemini.
 
 ## Configuração (.env)
 
@@ -190,9 +229,10 @@ As sessões ficam em memória e são perdidas ao reiniciar o servidor.
 | `POST /api/sessoes/{id}/aumentar-nivel` (2 para 3) | `aprofundamento` liberado, sem nova chamada à IA |
 | `PUT /api/sessoes/{id}/nivel` (1, 2 e 3) | Conteúdo escondido e liberado de acordo com o nível; os textos se mantêm entre as trocas |
 | Conteúdo das respostas | Nenhuma camada trouxe o código corrigido |
-| Interface em navegador automatizado, com a API real e respostas da IA simuladas | Análise, níveis, "resolvido", limpar, atalho `Ctrl + Enter`, avisos de erro (502 e 422) e escape de HTML da resposta: verificações OK |
+| Interface em navegador automatizado, com a API real e respostas da IA simuladas | Análise, níveis, "resolvido", limpar, atalho `Ctrl + Enter`, avisos de erro (502 e 422), escape de HTML, realce de sintaxe e cores dos níveis: 43 verificações OK |
 | Interface com o fluxo de correção (IA simulada) | Primeira análise sem sessão anterior, reenvio ainda errado sem parabéns, reenvio correto com parabéns e bug resolvido, referência mantida após falha da IA, reinício após Limpar: 38 verificações OK no total |
 | Reenvio do código corrigido com a IA real (`IndexError` em `range(len(n) + 1)`) | Primeira análise sem veredito; no reenvio a IA concluiu `codigo_correto=true`, a tela mostrou só os parabéns e marcou "Bug Resolvido" |
+| Versão publicada no Render (interface + API), de outro computador | Análise com a IA real, os três níveis e o reenvio com parabéns funcionando pelo link público |
 | Falha do modelo principal (504) | O backend passou ao modelo reserva e respondeu |
 | `git status` | `.env` fora da lista de arquivos a versionar |
 
@@ -218,14 +258,14 @@ Ainda não testados: o veredito com outros tipos de bug e com reenvios que conti
 Este projeto foi desenvolvido com apoio do Claude (Anthropic) como assistente de programação.
 
 **Onde a IA ajudou**
-- Estrutura inicial do backend em FastAPI.
+- Estrutura inicial do backend em FastAPI, a partir do protótipo da Sprint 1.
 - Redação do prompt restritivo e da camada que remove código das respostas.
 - Integração com a API do Gemini, incluindo tratamento de erros, novas tentativas e modelo reserva.
-- Rascunho do README, dos arquivos de configuração.
+- Rascunho do README, dos arquivos de configuração, dos slides da Etapa 2 e o passo a passo da publicação no Render.
 
 **O que foi feito pelo autor**
 - Definição do problema, da visão do produto e dos 3 níveis de ajuda (Sprint 1).
-- Configuração do ambiente, geração da chave e execução dos testes.
+- Configuração do ambiente, geração da chave, publicação no Render e execução dos testes.
 - Revisão do código e das respostas da IA, e as decisões do projeto, como usar o Gemini no plano gratuito e remover os exemplos prontos para trabalhar com erros reais.
 
 O código foi lido e testado pelo autor antes de ser incluído no repositório.

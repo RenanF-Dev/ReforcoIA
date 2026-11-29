@@ -1,5 +1,16 @@
-// Configuração: endereço do backend. Troque a porta se subir o servidor em outra.
-const API_URL = "https://reforcoia.onrender.com";
+/* ReforçoIA - Front-end
+ * Conversa com o backend (FastAPI) pelas rotas /api.
+ * O backend é quem decide o que mostrar em cada nível; aqui só desenhamos o que ele devolve.
+ */
+
+// Configuração: endereço do backend.
+// Aberta em localhost (servidor local) usa o backend local; em qualquer outro lugar usa o do Render.
+const API_PUBLICA = "https://reforcoia.onrender.com";
+const API_LOCAL = "http://localhost:8000";
+const API_URL =
+  window.REFORCOIA_API_URL ||
+  (["localhost", "127.0.0.1"].includes(location.hostname) ? API_LOCAL : API_PUBLICA);
+
 
 // Estado e elementos da tela
 // previousId: última análise bem-sucedida. É enviada ao reanalisar, para a IA comparar as versões do código.
@@ -8,6 +19,8 @@ const state = { sessionId: null, previousId: null, level: 1, resolved: false, ce
 const $ = (id) => document.getElementById(id);
 const el = {
   codeEditor: $("codeEditor"),
+  codeHighlight: $("codeHighlight"),
+  codeHighlightCode: $("codeHighlightCode"),
   terminalInput: $("terminalInput"),
   analyzeBtn: $("analyzeBtn"),
   analyzeIcon: $("analyzeIcon"),
@@ -37,15 +50,6 @@ const el = {
   apiText: $("apiText"),
 };
 
-const BTN_BASE = "py-2 px-2 text-xs font-medium rounded-lg border transition flex items-center justify-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed";
-const BTN_ACTIVE = BTN_BASE + " border-indigo-500/50 bg-indigo-600/20 text-indigo-200 shadow-sm";
-const BTN_INACTIVE = BTN_BASE + " border-slate-800 bg-slate-900 text-slate-400 hover:bg-slate-800 disabled:hover:bg-slate-900";
-
-const CODE_CLASS = {
-  indigo: "bg-slate-950 px-1.5 py-0.5 rounded text-indigo-300 font-mono text-xs border border-slate-800",
-  emerald: "bg-slate-950 px-1.5 py-0.5 rounded text-emerald-300 font-mono text-xs border border-slate-800",
-  amber: "bg-slate-950 px-1.5 py-0.5 rounded text-amber-300 font-mono text-xs border border-slate-800",
-};
 
 // Utilitários de texto
 function escapeHtml(text) {
@@ -54,7 +58,7 @@ function escapeHtml(text) {
 
 // A resposta da IA é texto puro: escapamos o HTML e só então trocamos `trecho` por um selo de código.
 function formatCodeText(text, color) {
-  return escapeHtml(text).replace(/`([^`]+)`/g, `<code class="${CODE_CLASS[color]}">$1</code>`);
+  return escapeHtml(text).replace(/`([^`]+)`/g, `<code class="ic ic-${color}">$1</code>`);
 }
 
 // Comunicação com a API
@@ -89,7 +93,6 @@ async function api(path, options = {}) {
   return data;
 }
 
-
 // Renderização
 function showError(message) {
   el.errorText.textContent = message;
@@ -118,10 +121,10 @@ function renderSession(s) {
   const parabens = s.resposta_ia.codigo_correto ? s.resposta_ia.parabens : "";
   state.celebrating = Boolean(parabens);
   el.cardCongrats.classList.toggle("hidden", !parabens);
-  el.congratsText.textContent = parabens;
-  setCard(el.cardQuestion, el.questionText, parabens ? "" : s.resposta_ia.pergunta_socratica, "indigo");
-  setCard(el.cardHint, el.hintText, parabens ? "" : s.resposta_ia.dica_conceitual, "emerald");
-  setCard(el.cardConcept, el.conceptText, parabens ? "" : s.resposta_ia.aprofundamento, "amber");
+  el.congratsText.innerHTML = parabens ? formatCodeText(parabens, "q") : "";
+  setCard(el.cardQuestion, el.questionText, parabens ? "" : s.resposta_ia.pergunta_socratica, "q");
+  setCard(el.cardHint, el.hintText, parabens ? "" : s.resposta_ia.dica_conceitual, "h");
+  setCard(el.cardConcept, el.conceptText, parabens ? "" : s.resposta_ia.aprofundamento, "c");
   updateControls();
   el.feedback.scrollTop = 0;
 }
@@ -142,7 +145,7 @@ function updateControls() {
   const locked = !hasSession || state.busy || state.celebrating; // com os parabéns não há mais ajuda a liberar
 
   el.lvlBtns.forEach((btn, i) => {
-    btn.className = hasSession && state.level === i + 1 ? BTN_ACTIVE : BTN_INACTIVE;
+    btn.className = "lvl-btn lvl-" + (i + 1) + (hasSession && state.level === i + 1 ? " is-active" : "");
     btn.disabled = locked;
   });
   el.levelIndicator.textContent = hasSession ? `Nível ${state.level} de 3` : "Sem análise";
@@ -166,8 +169,8 @@ function setBusy(busy, analyzing = false) {
 }
 
 function setApiStatus(kind, text) {
-  const dots = { ok: "bg-emerald-400", warn: "bg-amber-400", off: "bg-rose-400" };
-  el.apiDot.className = "w-1.5 h-1.5 rounded-full " + (dots[kind] || "bg-slate-500");
+  const dots = { ok: "ok", warn: "warn", off: "off" };
+  el.apiDot.className = "dot " + (dots[kind] || "");
   el.apiText.textContent = text;
 }
 
@@ -233,6 +236,7 @@ function markResolved() {
 
 function clearAll() {
   el.codeEditor.value = "";
+  renderCode();
   el.terminalInput.value = "";
   state.previousId = null; // recomeço: a próxima análise não é comparada com nada
   resetPanel();
@@ -250,7 +254,51 @@ async function checkHealth() {
   }
 }
 
+// Realce de sintaxe: o <pre> colorido fica por baixo do textarea (texto transparente)
+const LANGS = ["python", "javascript", "typescript", "java", "c", "cpp", "csharp", "php", "ruby", "go"];
+const CONTROL_KW = new Set([
+  "if", "else", "elif", "for", "while", "return", "in", "import", "from", "try", "except", "finally",
+  "with", "yield", "break", "continue", "raise", "await", "async", "switch", "case", "throw", "catch",
+  "do", "pass", "not", "and", "or",
+]);
+
+function highlightCode(code) {
+  if (!window.hljs || !code.trim()) return escapeHtml(code);
+  try {
+    const tpl = document.createElement("template"); // inerte: nada executa aqui dentro
+    tpl.innerHTML = hljs.highlightAuto(code, LANGS).value; // o hljs já escapa o HTML do código
+    tpl.content.querySelectorAll(".hljs-keyword").forEach((k) => {
+      if (CONTROL_KW.has(k.textContent.trim())) k.classList.add("kw-ctrl");
+    });
+    return tpl.innerHTML;
+  } catch (_) {
+    return escapeHtml(code);
+  }
+}
+
+function syncCodeScroll() {
+  el.codeHighlight.scrollTop = el.codeEditor.scrollTop;
+  el.codeHighlight.scrollLeft = el.codeEditor.scrollLeft;
+}
+
+function renderCode() {
+  // "\n" no fim mantém a última linha vazia com a mesma altura do textarea
+  el.codeHighlightCode.innerHTML = highlightCode(el.codeEditor.value) + "\n";
+  syncCodeScroll();
+}
+
+let highlightTimer = null;
+function onCodeInput() {
+  if (el.codeEditor.value.length < 4000) return renderCode();
+  // código grande: mostra o texto simples na hora e colore logo depois
+  el.codeHighlightCode.innerHTML = escapeHtml(el.codeEditor.value) + "\n";
+  clearTimeout(highlightTimer);
+  highlightTimer = setTimeout(renderCode, 150);
+}
+
 // Eventos e inicialização
+el.codeEditor.addEventListener("input", onCodeInput);
+el.codeEditor.addEventListener("scroll", syncCodeScroll);
 el.analyzeBtn.addEventListener("click", analyze);
 el.clearCodeBtn.addEventListener("click", clearAll);
 el.increaseBtn.addEventListener("click", increaseLevel);
@@ -266,6 +314,6 @@ el.lvlBtns.forEach((btn) => btn.addEventListener("click", () => selectLevel(Numb
   })
 );
 
-if (window.lucide) lucide.createIcons();
+renderCode();
 resetPanel();
 checkHealth();
