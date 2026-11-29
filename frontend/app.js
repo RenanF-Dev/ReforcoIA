@@ -1,16 +1,7 @@
-/* ReforçoIA - Front-end
- * Conversa com o backend (FastAPI) pelas rotas /api.
- * O backend é quem decide o que mostrar em cada nível; aqui só desenhamos o que ele devolve.
- */
-
-// ---------------------------------------------------------------------------
 // Configuração: endereço do backend. Troque a porta se subir o servidor em outra.
-// ---------------------------------------------------------------------------
-const API_URL = "http://localhost:8000";
+const API_URL = "https://reforcoia.onrender.com";
 
-// ---------------------------------------------------------------------------
 // Estado e elementos da tela
-// ---------------------------------------------------------------------------
 // previousId: última análise bem-sucedida. É enviada ao reanalisar, para a IA comparar as versões do código.
 const state = { sessionId: null, previousId: null, level: 1, resolved: false, celebrating: false, busy: false };
 
@@ -56,9 +47,7 @@ const CODE_CLASS = {
   amber: "bg-slate-950 px-1.5 py-0.5 rounded text-amber-300 font-mono text-xs border border-slate-800",
 };
 
-// ---------------------------------------------------------------------------
 // Utilitários de texto
-// ---------------------------------------------------------------------------
 function escapeHtml(text) {
   return text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
@@ -68,9 +57,7 @@ function formatCodeText(text, color) {
   return escapeHtml(text).replace(/`([^`]+)`/g, `<code class="${CODE_CLASS[color]}">$1</code>`);
 }
 
-// ---------------------------------------------------------------------------
 // Comunicação com a API
-// ---------------------------------------------------------------------------
 function erroDaApi(status, data) {
   const detalhe = data && data.detail;
   if (status === 422) {
@@ -102,9 +89,8 @@ async function api(path, options = {}) {
   return data;
 }
 
-// ---------------------------------------------------------------------------
+
 // Renderização
-// ---------------------------------------------------------------------------
 function showError(message) {
   el.errorText.textContent = message;
   el.errorBox.classList.remove("hidden");
@@ -185,9 +171,7 @@ function setApiStatus(kind, text) {
   el.apiText.textContent = text;
 }
 
-// ---------------------------------------------------------------------------
 // Ações
-// ---------------------------------------------------------------------------
 async function run(action, analyzing = false) {
   hideError();
   setBusy(true, analyzing);
@@ -266,9 +250,7 @@ async function checkHealth() {
   }
 }
 
-// ---------------------------------------------------------------------------
 // Eventos e inicialização
-// ---------------------------------------------------------------------------
 el.analyzeBtn.addEventListener("click", analyze);
 el.clearCodeBtn.addEventListener("click", clearAll);
 el.increaseBtn.addEventListener("click", increaseLevel);
