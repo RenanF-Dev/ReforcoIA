@@ -1,3 +1,20 @@
+"""
+ReforçoIA - Backend
+Tutor de programação baseado no método socrático.
+
+Fluxo (conforme PDF):
+  1. Recepção de Dados   -> POST /api/sessoes
+  2. Prompt Restritivo   -> SYSTEM_PROMPT + sanitizar_resposta()
+  3. Filtro de Nível     -> filtrar_por_nivel()
+  4. Renderização        -> o front consome o JSON já filtrado
+
+Rodar:
+  pip install fastapi uvicorn google-genai pydantic
+  export GEMINI_API_KEY="sua-chave"        # nunca escreva a chave dentro do código
+  uvicorn backend:app --reload --port 8000
+Docs interativas: http://localhost:8000/docs
+"""
+
 import json
 import os
 import re
@@ -83,8 +100,12 @@ REGRAS ABSOLUTAS:
 
 VERSÃO ANTERIOR (só quando houver a tag <versao_anterior>):
 - O aluno está reenviando o código depois de tentar corrigi-lo. Compare as duas versões.
-- "codigo_correto" = true quando o problema que a versão anterior tinha (o erro do terminal ou o bug
-  principal que você apontaria nela) deixou de existir no código novo.
+- A <mensagem_do_terminal> pode ser um RESTO da tentativa anterior: o aluno costuma reenviar o código novo
+  sem apagar o erro antigo. Por isso, decida pelo CÓDIGO: simule mentalmente a execução da versão nova e
+  veja se o erro apontado deixaria de acontecer. Nunca conclua "não corrigido" só porque a mensagem de erro
+  continua preenchida.
+- "codigo_correto" = true quando o problema que a versão anterior tinha (o bug principal da versão
+  anterior, aquele que causava o erro) deixou de existir no código novo.
 - Avalie APENAS esse problema original. Casos extremos hipotéticos (lista vazia, entrada inesperada,
   melhorias de estilo) NÃO impedem o veredito true: se quiser, mencione-os na pergunta socrática.
 - Use false se o problema original continua, ou se a mudança introduziu um erro novo que quebra o programa
@@ -116,6 +137,12 @@ def montar_prompt(sessao: SessaoTutor, anterior: Optional[SessaoTutor] = None) -
         bloco_anterior = (
             f"<versao_anterior>\n{anterior.codigo_aluno}\n</versao_anterior>\n\n"
             f"<erro_da_versao_anterior>\n{anterior.erro_terminal or '(nenhuma mensagem informada)'}\n</erro_da_versao_anterior>\n\n"
+        )
+    erro_novo = sessao.erro_terminal.strip()
+    if anterior is not None and erro_novo and erro_novo == anterior.erro_terminal.strip():
+        bloco_anterior += (
+            "Nota: a mensagem do terminal abaixo é idêntica à da versão anterior. "
+            "Provavelmente é um resto que o aluno não apagou: julgue pelo código.\n\n"
         )
     return (
         f"Linguagem informada: {sessao.linguagem}\n\n"
