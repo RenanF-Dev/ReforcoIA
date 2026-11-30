@@ -62,7 +62,7 @@ class SessaoTutor(BaseModel):
     nivel_ajuda: int = 1  # 1:Pergunta, 2:Dica, 3:Conceito
     resposta_ia: RespostaIA = Field(default_factory=RespostaIA)  # completa (interna)
     bug_resolvido: bool = False
-    rodadas: List[int] = Field(default_factory=lambda: [0, 0, 0])  # respostas usadas em cada nível
+    itens: List[List[str]] = Field(default_factory=lambda: [[], [], []])  # o que cada nível já mostrou
     historico: List[RespostaIA] = Field(default_factory=list)  # respostas já mostradas (interno)
 
 
@@ -81,7 +81,8 @@ class SessaoView(BaseModel):
     nivel_ajuda: int
     resposta_ia: RespostaIA
     bug_resolvido: bool
-    rodadas_por_nivel: List[int]  # quantas respostas já foram usadas no nível 1, 2 e 3
+    itens_por_nivel: List[List[str]]  # perguntas (nível 1), dicas (nível 2) e aprofundamentos (nível 3) já liberados
+    rodadas_por_nivel: List[int]      # quantos itens já foram usados em cada nível
     rodadas_max: int
 
 
@@ -280,15 +281,23 @@ def _view(sessao: SessaoTutor) -> SessaoView:
         nivel_ajuda=sessao.nivel_ajuda,
         resposta_ia=filtrar_por_nivel(sessao.resposta_ia, sessao.nivel_ajuda),
         bug_resolvido=sessao.bug_resolvido,
-        rodadas_por_nivel=list(sessao.rodadas),
+        itens_por_nivel=[list(itens) for itens in sessao.itens],
+        rodadas_por_nivel=[len(itens) for itens in sessao.itens],
         rodadas_max=RODADAS_POR_NIVEL,
     )
 
 
+def _camada(resposta: RespostaIA, nivel: int) -> str:
+    """Cada nível mostra só a sua camada: 1 = pergunta, 2 = dica, 3 = aprofundamento."""
+    return (resposta.pergunta_socratica, resposta.dica_conceitual, resposta.aprofundamento)[nivel - 1]
+
+
 def _registrar_visita(sessao: SessaoTutor) -> None:
-    """Abrir um nível pela primeira vez conta como a primeira resposta usada nele."""
-    if sessao.rodadas[sessao.nivel_ajuda - 1] == 0:
-        sessao.rodadas[sessao.nivel_ajuda - 1] = 1
+    """Abrir um nível pela primeira vez libera a camada dele na resposta atual."""
+    itens = sessao.itens[sessao.nivel_ajuda - 1]
+    texto = _camada(sessao.resposta_ia, sessao.nivel_ajuda).strip()
+    if not itens and texto:
+        itens.append(texto)
 
 
 # API
@@ -371,7 +380,7 @@ def outra_pergunta(id_sessao: int):
         raise HTTPException(409, "O bug já foi marcado como resolvido.")
 
     nivel = sessao.nivel_ajuda
-    if sessao.rodadas[nivel - 1] >= RODADAS_POR_NIVEL:
+    if len(sessao.itens[nivel - 1]) >= RODADAS_POR_NIVEL:
         if nivel >= NIVEL_MAX:
             raise HTTPException(409, "Você já usou todas as rodadas do nível máximo.")
         nivel += 1  # as rodadas do nível acabaram: a nova resposta já vem no próximo
@@ -383,7 +392,8 @@ def outra_pergunta(id_sessao: int):
     sessao.historico = historico
     sessao.resposta_ia = nova
     sessao.nivel_ajuda = nivel
-    sessao.rodadas[nivel - 1] += 1
+    texto = _camada(nova, nivel).strip() or "A IA não trouxe conteúdo novo neste nível."
+    sessao.itens[nivel - 1].append(texto)
     return _view(sessao)
 
 

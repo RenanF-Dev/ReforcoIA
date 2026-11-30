@@ -17,7 +17,7 @@ const API_URL =
 // Estado e elementos da tela
 // ---------------------------------------------------------------------------
 // previousId: última análise bem-sucedida. É enviada ao reanalisar, para a IA comparar as versões do código.
-const state = { sessionId: null, previousId: null, level: 1, resolved: false, celebrating: false, thinking: false, busy: false, rodadas: [0, 0, 0], rodadasMax: 3 };
+const state = { sessionId: null, previousId: null, level: 1, resolved: false, celebrating: false, thinking: false, busy: false, rodadas: [0, 0, 0], rodadasMax: 3, itens: [[], [], []], chave: "", total: 0 };
 
 const $ = (id) => document.getElementById(id);
 const el = {
@@ -34,14 +34,9 @@ const el = {
   emptyState: $("emptyState"),
   errorBox: $("errorBox"),
   errorText: $("errorText"),
+  itemsList: $("itemsList"),
   cardCongrats: $("cardCongrats"),
   congratsText: $("congratsText"),
-  cardQuestion: $("cardQuestion"),
-  cardHint: $("cardHint"),
-  cardConcept: $("cardConcept"),
-  questionText: $("questionText"),
-  hintText: $("hintText"),
-  conceptText: $("conceptText"),
   lvlBtns: [1, 2, 3].map((n) => $("lvlBtn" + n)),
   lvlCounts: [1, 2, 3].map((n) => $("lvlCount" + n)),
   anotherBtn: $("anotherBtn"),
@@ -115,10 +110,20 @@ function hideError() {
   el.errorBox.classList.add("hidden");
 }
 
-function setCard(card, textEl, text, color) {
-  const hasText = Boolean(text && text.trim());
-  card.classList.toggle("hidden", !hasText);
-  textEl.innerHTML = hasText ? formatCodeText(text, color) : "";
+// Cada nível mostra só as suas respostas, em ordem, e guarda as já usadas ao trocar de nível
+const LEVEL_CARD = [
+  { cls: "card-q", titulo: "Pergunta guiada", cor: "q" },
+  { cls: "card-h", titulo: "Dica / conceito", cor: "h" },
+  { cls: "card-c", titulo: "Aprofundamento teórico", cor: "c" },
+];
+
+function renderItems() {
+  const tipo = LEVEL_CARD[state.level - 1];
+  const lista = state.celebrating ? [] : state.itens[state.level - 1] || [];
+  el.itemsList.innerHTML = lista
+    .map((texto, i) => `<div class="card ${tipo.cls}"><h3>${tipo.titulo} ${i + 1}</h3><p>${formatCodeText(texto, tipo.cor)}</p></div>`)
+    .join("");
+  return lista.length;
 }
 
 function renderSession(s) {
@@ -135,11 +140,16 @@ function renderSession(s) {
   state.celebrating = Boolean(parabens);
   el.cardCongrats.classList.toggle("hidden", !parabens);
   el.congratsText.innerHTML = parabens ? formatCodeText(parabens, "q") : "";
-  setCard(el.cardQuestion, el.questionText, parabens ? "" : s.resposta_ia.pergunta_socratica, "q");
-  setCard(el.cardHint, el.hintText, parabens ? "" : s.resposta_ia.dica_conceitual, "h");
-  setCard(el.cardConcept, el.conceptText, parabens ? "" : s.resposta_ia.aprofundamento, "c");
+
+  const chave = `${s.id_sessao}:${s.nivel_ajuda}`;
+  const antes = chave === state.chave ? state.total : 0;
+  state.itens = s.itens_por_nivel;
+  const total = renderItems();
+  state.chave = chave;
+  state.total = total;
   updateControls();
-  el.feedback.scrollTop = 0;
+  // resposta nova no mesmo nível: desce até ela; qualquer outra mudança volta ao topo
+  el.feedback.scrollTop = total > antes && antes > 0 ? el.feedback.scrollHeight : 0;
 }
 
 function resetPanel() {
@@ -148,7 +158,11 @@ function resetPanel() {
   state.resolved = false;
   state.celebrating = false;
   state.rodadas = [0, 0, 0];
-  [el.cardCongrats, el.cardQuestion, el.cardHint, el.cardConcept].forEach((c) => c.classList.add("hidden"));
+  state.itens = [[], [], []];
+  state.chave = "";
+  state.total = 0;
+  el.itemsList.innerHTML = "";
+  el.cardCongrats.classList.add("hidden");
   el.emptyState.classList.remove("hidden");
   hideError();
   updateControls();

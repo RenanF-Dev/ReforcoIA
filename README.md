@@ -21,17 +21,19 @@ IAs genéricas entregam o código pronto e eliminam a reflexão crítica do estu
 3. **Filtro de nível:** o servidor só devolve o que o nível de ajuda ativo permite.
 4. **Resposta:** a API devolve um JSON já filtrado, pronto para ser exibido.
 
-| Nível | Conteúdo liberado |
+| Nível | O que a tela mostra |
 |---|---|
-| 1 | Pergunta socrática |
-| 2 | Pergunta + dica conceitual |
-| 3 | Pergunta + dica + aprofundamento teórico |
+| 1 | Perguntas socráticas |
+| 2 | Dicas conceituais |
+| 3 | Aprofundamentos teóricos |
+
+Cada nível mostra só as suas respostas. Elas se acumulam em ordem ("Pergunta guiada 1, 2, 3") e continuam disponíveis quando o aluno troca de nível e volta.
 
 5. **Parabéns:** quando o aluno reenvia o código depois de uma análise, a IA compara com a versão anterior. Se concluir que o problema foi corrigido, a tela mostra uma mensagem de parabéns e o bug é marcado como resolvido. Essa avaliação é da IA e pode errar, por isso a tela lembra o aluno de testar o código.
 
 O veredito é decidido pela IA **antes** de escrever as perguntas (o JSON traz `motivo_veredito` primeiro) e é registrado no terminal do servidor, o que facilita a depuração.
 
-**Rodadas por nível:** cada nível pode ser usado até 3 vezes. O botão **Outra pergunta** pede à IA um conteúdo novo no nível atual, e ela recebe o que já foi dito para não repetir. A tela mostra o uso em cada botão de nível ("1 de 3"). Quando as 3 rodadas de um nível acabam, o pedido seguinte já vem no próximo nível. No nível 3, depois das 3 rodadas, o botão é desabilitado. Reenviar o código também gera uma resposta nova, que recomeça no nível 1.
+**Rodadas por nível:** cada nível pode ter até 3 respostas. O botão **Outra pergunta** pede à IA um conteúdo novo no nível atual, e ela recebe o que já foi dito para não repetir. A tela mostra o uso em cada botão de nível ("1 de 3"). Quando as 3 rodadas de um nível acabam, o pedido seguinte já vem no próximo nível. No nível 3, depois das 3 rodadas, o botão é desabilitado. Reenviar o código também gera uma resposta nova, que recomeça no nível 1.
 
 A IA gera as três camadas de uma vez e o servidor as guarda na sessão. Subir de nível não faz nova chamada à IA, e o conteúdo dos níveis ainda não liberados nunca sai do servidor.
 
@@ -183,7 +185,7 @@ Para reenviar o código corrigido, inclua `"id_sessao_anterior"` com o `id_sessa
 
 O campo `linguagem` vale `"auto"` por padrão: a IA identifica a linguagem pelo código. O `erro_terminal` é opcional, e sem ele a IA analisa o código por conta própria.
 
-Exemplo de resposta (nível 1):
+Exemplo de resposta (nível 1). O campo `resposta_ia` traz a resposta mais recente da IA, filtrada pelo nível ativo. A interface usa `itens_por_nivel`, que reúne o que cada nível já liberou:
 
 ```json
 {
@@ -197,6 +199,7 @@ Exemplo de resposta (nível 1):
     "parabens": ""
   },
   "bug_resolvido": false,
+  "itens_por_nivel": [["Você sabe qual é o último índice válido ..."], [], []],
   "rodadas_por_nivel": [1, 0, 0],
   "rodadas_max": 3
 }
@@ -233,7 +236,7 @@ class SessaoTutor:
     resposta_ia: RespostaIA # pergunta_socratica, dica_conceitual, aprofundamento,
                             # codigo_correto, parabens
     bug_resolvido: bool
-    rodadas: list[int]      # respostas usadas em cada nível (máximo 3)
+    itens: list[list[str]]  # o que cada nível já mostrou: perguntas, dicas e aprofundamentos (máximo 3 de cada)
     historico: list[RespostaIA]  # respostas já mostradas (interno, enviadas à IA)
 ```
 
@@ -254,8 +257,8 @@ As sessões ficam em memória e são perdidas ao reiniciar o servidor.
 | Interface com o fluxo de correção (IA simulada) | Primeira análise sem sessão anterior, reenvio ainda errado sem parabéns, reenvio correto com parabéns e bug resolvido, referência mantida após falha da IA, reinício após Limpar: 38 verificações OK no total |
 | Reenvio do código corrigido com a IA real (`IndexError` em `range(len(n) + 1)`) | Primeira análise sem veredito; no reenvio a IA concluiu `codigo_correto=true`, a tela mostrou só os parabéns e marcou "Bug Resolvido" |
 | Versão publicada no Render (interface + API), de outro computador | Análise com a IA real, os três níveis e o reenvio com parabéns funcionando pelo link público |
-| Rodadas por nível, direto na API (IA simulada) | Contagem por nível, subida automática ao esgotar 3, histórico enviado à IA, 409 no nível máximo e com bug resolvido, 404, e falha da IA sem consumir rodada: 15 verificações OK |
-| Rodadas por nível na interface (IA simulada) | Contador "n de 3" nos botões, botão "Outra pergunta", aviso de subida de nível e botão desabilitado no esgotamento: 51 verificações da interface OK no total |
+| Rodadas por nível, direto na API (IA simulada) | Listas por nível sem vazar camadas ainda não liberadas, contagem, subida automática ao esgotar 3, histórico enviado à IA, 409 no nível máximo e com bug resolvido, 404, e falha da IA sem consumir rodada: 18 verificações OK |
+| Rodadas por nível na interface (IA simulada) | Contador "n de 3" nos botões, botão "Outra pergunta", respostas acumuladas em cada nível e preservadas ao trocar de nível, aviso de subida de nível e botão desabilitado no esgotamento: 55 verificações da interface OK no total |
 | Falha do modelo principal (504) | O backend passou ao modelo reserva e respondeu |
 | `git status` | `.env` fora da lista de arquivos a versionar |
 
@@ -282,13 +285,13 @@ Ainda não testados: o veredito com outros tipos de bug e com reenvios que conti
 Este projeto foi desenvolvido com apoio do Claude (Anthropic) como assistente de programação.
 
 **Onde a IA ajudou**
-- Estrutura inicial do backend em FastAPI.
+- Estrutura inicial do backend em FastAPI, a partir do protótipo da Sprint 1.
 - Redação do prompt restritivo e da camada que remove código das respostas.
 - Integração com a API do Gemini, incluindo tratamento de erros, novas tentativas e modelo reserva.
 - Rascunho do README, dos arquivos de configuração, dos slides da Etapa 2 e o passo a passo da publicação no Render.
 
 **O que foi feito pelo autor**
-- Definição do problema, da visão do produto e dos 3 níveis de ajuda.
+- Definição do problema, da visão do produto e dos 3 níveis de ajuda (Sprint 1).
 - Configuração do ambiente, geração da chave, publicação no Render e execução dos testes.
 - Revisão do código e das respostas da IA, e as decisões do projeto, como usar o Gemini no plano gratuito e remover os exemplos prontos para trabalhar com erros reais.
 
