@@ -267,13 +267,19 @@ button:disabled { cursor: not-allowed; }
 .level-row { display: flex; gap: 8px; }
 .lvl-btn {
   flex: 1;
-  height: 38px;
+  height: 56px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
   font-size: 12px;
   letter-spacing: 0.5px;
   text-transform: uppercase;
   background: transparent;
   border: 2px solid;
 }
+.lvl-count { font-size: 11px; letter-spacing: 0; text-transform: none; font-weight: 400; }
 .lvl-btn:disabled { opacity: 0.4; }
 .lvl-btn:not(:disabled):hover { background: rgba(255, 255, 255, 0.08); }
 .lvl-1 { border-color: var(--text); color: var(--text); }

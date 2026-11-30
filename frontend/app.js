@@ -3,18 +3,21 @@
  * O backend é quem decide o que mostrar em cada nível; aqui só desenhamos o que ele devolve.
  */
 
+// ---------------------------------------------------------------------------
 // Configuração: endereço do backend.
 // Aberta em localhost (servidor local) usa o backend local; em qualquer outro lugar usa o do Render.
+// ---------------------------------------------------------------------------
 const API_PUBLICA = "https://reforcoia.onrender.com";
 const API_LOCAL = "http://localhost:8000";
 const API_URL =
   window.REFORCOIA_API_URL ||
   (["localhost", "127.0.0.1"].includes(location.hostname) ? API_LOCAL : API_PUBLICA);
 
-
+// ---------------------------------------------------------------------------
 // Estado e elementos da tela
+// ---------------------------------------------------------------------------
 // previousId: última análise bem-sucedida. É enviada ao reanalisar, para a IA comparar as versões do código.
-const state = { sessionId: null, previousId: null, level: 1, resolved: false, celebrating: false, busy: false };
+const state = { sessionId: null, previousId: null, level: 1, resolved: false, celebrating: false, thinking: false, busy: false, rodadas: [0, 0, 0], rodadasMax: 3 };
 
 const $ = (id) => document.getElementById(id);
 const el = {
@@ -40,6 +43,9 @@ const el = {
   hintText: $("hintText"),
   conceptText: $("conceptText"),
   lvlBtns: [1, 2, 3].map((n) => $("lvlBtn" + n)),
+  lvlCounts: [1, 2, 3].map((n) => $("lvlCount" + n)),
+  anotherBtn: $("anotherBtn"),
+  anotherLabel: $("anotherLabel"),
   levelIndicator: $("levelIndicator"),
   increaseBtn: $("increaseLevelBtn"),
   increaseLabel: $("increaseLabel"),
@@ -50,8 +56,9 @@ const el = {
   apiText: $("apiText"),
 };
 
-
+// ---------------------------------------------------------------------------
 // Utilitários de texto
+// ---------------------------------------------------------------------------
 function escapeHtml(text) {
   return text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
@@ -61,7 +68,9 @@ function formatCodeText(text, color) {
   return escapeHtml(text).replace(/`([^`]+)`/g, `<code class="ic ic-${color}">$1</code>`);
 }
 
+// ---------------------------------------------------------------------------
 // Comunicação com a API
+// ---------------------------------------------------------------------------
 function erroDaApi(status, data) {
   const detalhe = data && data.detail;
   if (status === 422) {
@@ -93,7 +102,9 @@ async function api(path, options = {}) {
   return data;
 }
 
+// ---------------------------------------------------------------------------
 // Renderização
+// ---------------------------------------------------------------------------
 function showError(message) {
   el.errorText.textContent = message;
   el.errorBox.classList.remove("hidden");
@@ -115,6 +126,8 @@ function renderSession(s) {
   state.previousId = s.id_sessao;
   state.level = s.nivel_ajuda;
   state.resolved = s.bug_resolvido;
+  state.rodadas = s.rodadas_por_nivel;
+  state.rodadasMax = s.rodadas_max;
 
   el.emptyState.classList.add("hidden");
   // Bug resolvido pela IA: mostra só os parabéns (não há mais o que perguntar)
@@ -134,6 +147,7 @@ function resetPanel() {
   state.level = 1;
   state.resolved = false;
   state.celebrating = false;
+  state.rodadas = [0, 0, 0];
   [el.cardCongrats, el.cardQuestion, el.cardHint, el.cardConcept].forEach((c) => c.classList.add("hidden"));
   el.emptyState.classList.remove("hidden");
   hideError();
@@ -148,11 +162,25 @@ function updateControls() {
     btn.className = "lvl-btn lvl-" + (i + 1) + (hasSession && state.level === i + 1 ? " is-active" : "");
     btn.disabled = locked;
   });
+  el.lvlCounts.forEach((c, i) => {
+    c.textContent = hasSession ? `${state.rodadas[i]} de ${state.rodadasMax}` : "";
+  });
   el.levelIndicator.textContent = hasSession ? `Nível ${state.level} de 3` : "Sem análise";
 
   const atMax = hasSession && state.level >= 3;
   el.increaseBtn.disabled = locked || atMax;
   el.increaseLabel.textContent = atMax ? "Nível máximo de ajuda liberado" : "▲ Aumentar Nível de Ajuda (Ainda com dúvidas)";
+
+  const used = state.rodadas[state.level - 1];
+  const exhausted = atMax && used >= state.rodadasMax;
+  el.anotherBtn.disabled = locked || state.resolved || exhausted;
+  el.anotherLabel.textContent = state.thinking
+    ? "Pensando..."
+    : exhausted
+    ? "Rodadas do nível máximo esgotadas"
+    : hasSession && used >= state.rodadasMax
+    ? `↻ Nova pergunta no nível ${state.level + 1}`
+    : "↻ Outra pergunta neste nível";
 
   el.resolveBtn.disabled = locked || state.resolved;
   el.resolveLabel.textContent = state.resolved ? "Bug resolvido ✓" : "Já resolvi o bug";
@@ -174,7 +202,9 @@ function setApiStatus(kind, text) {
   el.apiText.textContent = text;
 }
 
+// ---------------------------------------------------------------------------
 // Ações
+// ---------------------------------------------------------------------------
 async function run(action, analyzing = false) {
   hideError();
   setBusy(true, analyzing);
@@ -186,6 +216,7 @@ async function run(action, analyzing = false) {
     showError(err.message);
     if (err.network) checkHealth();
   } finally {
+    state.thinking = false;
     setBusy(false, analyzing);
   }
 }
@@ -229,6 +260,12 @@ function increaseLevel() {
   run(() => api(`/api/sessoes/${state.sessionId}/aumentar-nivel`, { method: "POST" }));
 }
 
+function anotherQuestion() {
+  if (state.busy || state.sessionId === null || state.resolved) return;
+  state.thinking = true;
+  run(() => api(`/api/sessoes/${state.sessionId}/outra-pergunta`, { method: "POST" }));
+}
+
 function markResolved() {
   if (state.busy || state.sessionId === null || state.resolved) return;
   run(() => api(`/api/sessoes/${state.sessionId}/resolvido`, { method: "POST" }));
@@ -254,7 +291,9 @@ async function checkHealth() {
   }
 }
 
+// ---------------------------------------------------------------------------
 // Realce de sintaxe: o <pre> colorido fica por baixo do textarea (texto transparente)
+// ---------------------------------------------------------------------------
 const LANGS = ["python", "javascript", "typescript", "java", "c", "cpp", "csharp", "php", "ruby", "go"];
 const CONTROL_KW = new Set([
   "if", "else", "elif", "for", "while", "return", "in", "import", "from", "try", "except", "finally",
@@ -296,12 +335,15 @@ function onCodeInput() {
   highlightTimer = setTimeout(renderCode, 150);
 }
 
+// ---------------------------------------------------------------------------
 // Eventos e inicialização
+// ---------------------------------------------------------------------------
 el.codeEditor.addEventListener("input", onCodeInput);
 el.codeEditor.addEventListener("scroll", syncCodeScroll);
 el.analyzeBtn.addEventListener("click", analyze);
 el.clearCodeBtn.addEventListener("click", clearAll);
 el.increaseBtn.addEventListener("click", increaseLevel);
+el.anotherBtn.addEventListener("click", anotherQuestion);
 el.resolveBtn.addEventListener("click", markResolved);
 el.lvlBtns.forEach((btn) => btn.addEventListener("click", () => selectLevel(Number(btn.dataset.level))));
 

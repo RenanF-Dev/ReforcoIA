@@ -20,7 +20,7 @@ import os
 import re
 import time
 from itertools import count
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -40,6 +40,8 @@ GEMINI_MODEL_RESERVA = os.getenv("GEMINI_MODEL_RESERVA", "")  # usado se o princ
 NIVEL_MIN, NIVEL_MAX = 1, 3
 MAX_CODIGO = 20_000   # caracteres; limita custo e abuso
 MAX_ERRO = 5_000
+RODADAS_POR_NIVEL = 3  # quantas respostas diferentes o aluno pode usar em cada nível
+MAX_HISTORICO = 6      # respostas anteriores enviadas à IA para ela não se repetir
 TENTATIVAS_LLM = 2    # reenvia uma vez se a IA devolver JSON inválido
 
 # Modelos de dados (SessaoTutor)
@@ -60,6 +62,8 @@ class SessaoTutor(BaseModel):
     nivel_ajuda: int = 1  # 1:Pergunta, 2:Dica, 3:Conceito
     resposta_ia: RespostaIA = Field(default_factory=RespostaIA)  # completa (interna)
     bug_resolvido: bool = False
+    rodadas: List[int] = Field(default_factory=lambda: [0, 0, 0])  # respostas usadas em cada nível
+    historico: List[RespostaIA] = Field(default_factory=list)  # respostas já mostradas (interno)
 
 
 class AnaliseRequest(BaseModel):
@@ -77,6 +81,8 @@ class SessaoView(BaseModel):
     nivel_ajuda: int
     resposta_ia: RespostaIA
     bug_resolvido: bool
+    rodadas_por_nivel: List[int]  # quantas respostas já foram usadas no nível 1, 2 e 3
+    rodadas_max: int
 
 
 class NivelRequest(BaseModel):
@@ -97,6 +103,11 @@ REGRAS ABSOLUTAS:
 - Se o código aparentemente não tiver erro, faça perguntas que levem o aluno a verificar o comportamento esperado.
 - Identifique a linguagem pelo código. Adapte o vocabulário ao nível de um estudante iniciante.
 - Responda em português do Brasil, tom encorajador e objetivo.
+
+OUTRA RODADA (só quando houver a tag <respostas_anteriores>):
+- O aluno pediu mais ajuda sobre o mesmo problema. Escreva conteúdo DIFERENTE do que já foi dado:
+  outro ângulo, avançando o raciocínio. Não repita perguntas, dicas nem explicações anteriores.
+- Continue sem entregar a solução nem código corrigido.
 
 VERSÃO ANTERIOR (só quando houver a tag <versao_anterior>):
 - O aluno está reenviando o código depois de tentar corrigi-lo. Compare as duas versões.
@@ -144,6 +155,13 @@ def montar_prompt(sessao: SessaoTutor, anterior: Optional[SessaoTutor] = None) -
             "Nota: a mensagem do terminal abaixo é idêntica à da versão anterior. "
             "Provavelmente é um resto que o aluno não apagou: julgue pelo código.\n\n"
         )
+    if sessao.historico:
+        rodadas = "\n\n".join(
+            f"Rodada {i}:\npergunta: {r.pergunta_socratica}\ndica: {r.dica_conceitual}\n"
+            f"aprofundamento: {r.aprofundamento}"
+            for i, r in enumerate(sessao.historico, start=1)
+        )
+        bloco_anterior += f"<respostas_anteriores>\n{rodadas}\n</respostas_anteriores>\n\n"
     return (
         f"Linguagem informada: {sessao.linguagem}\n\n"
         f"{bloco_anterior}"
@@ -262,11 +280,19 @@ def _view(sessao: SessaoTutor) -> SessaoView:
         nivel_ajuda=sessao.nivel_ajuda,
         resposta_ia=filtrar_por_nivel(sessao.resposta_ia, sessao.nivel_ajuda),
         bug_resolvido=sessao.bug_resolvido,
+        rodadas_por_nivel=list(sessao.rodadas),
+        rodadas_max=RODADAS_POR_NIVEL,
     )
 
 
+def _registrar_visita(sessao: SessaoTutor) -> None:
+    """Abrir um nível pela primeira vez conta como a primeira resposta usada nele."""
+    if sessao.rodadas[sessao.nivel_ajuda - 1] == 0:
+        sessao.rodadas[sessao.nivel_ajuda - 1] = 1
+
+
 # API
-app = FastAPI(title="ReforçoIA API", version="0.4.0")
+app = FastAPI(title="ReforçoIA API", version="0.5.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],  # ajuste para o domínio do front em produção
@@ -304,7 +330,10 @@ def analisar_codigo(req: AnaliseRequest):
         nivel_ajuda=req.nivel_ajuda,
     )
     anterior = SESSOES.get(req.id_sessao_anterior) if req.id_sessao_anterior is not None else None
+    if anterior is not None:  # a IA lembra do que já foi perguntado, para não repetir
+        sessao.historico = (anterior.historico + [anterior.resposta_ia])[-MAX_HISTORICO:]
     sessao.resposta_ia = gerar_resposta(sessao, anterior)  # só salva se a IA respondeu
+    _registrar_visita(sessao)
     if sessao.resposta_ia.codigo_correto:
         sessao.bug_resolvido = True  # a IA concluiu que o código reenviado corrige o problema
     SESSOES[sessao.id_sessao] = sessao
@@ -321,6 +350,7 @@ def definir_nivel(id_sessao: int, req: NivelRequest):
     """Botões '1. Perguntas / 2. Dicas / 3. Conceitos'."""
     sessao = _obter(id_sessao)
     sessao.nivel_ajuda = req.nivel_ajuda
+    _registrar_visita(sessao)
     return _view(sessao)
 
 
@@ -329,6 +359,31 @@ def aumentar_nivel(id_sessao: int):
     """Botão '▲ Aumentar Nível de Ajuda'. No nível 3 permanece em 3."""
     sessao = _obter(id_sessao)
     sessao.nivel_ajuda = min(sessao.nivel_ajuda + 1, NIVEL_MAX)
+    _registrar_visita(sessao)
+    return _view(sessao)
+
+
+@app.post("/api/sessoes/{id_sessao}/outra-pergunta", response_model=SessaoView)
+def outra_pergunta(id_sessao: int):
+    """Botão 'Outra pergunta': nova resposta da IA no nível atual (até 3 por nível; depois sobe um nível)."""
+    sessao = _obter(id_sessao)
+    if sessao.bug_resolvido:
+        raise HTTPException(409, "O bug já foi marcado como resolvido.")
+
+    nivel = sessao.nivel_ajuda
+    if sessao.rodadas[nivel - 1] >= RODADAS_POR_NIVEL:
+        if nivel >= NIVEL_MAX:
+            raise HTTPException(409, "Você já usou todas as rodadas do nível máximo.")
+        nivel += 1  # as rodadas do nível acabaram: a nova resposta já vem no próximo
+
+    historico = (sessao.historico + [sessao.resposta_ia])[-MAX_HISTORICO:]
+    tentativa = sessao.model_copy(update={"historico": historico})
+    nova = gerar_resposta(tentativa)  # se a IA falhar, nada muda na sessão
+
+    sessao.historico = historico
+    sessao.resposta_ia = nova
+    sessao.nivel_ajuda = nivel
+    sessao.rodadas[nivel - 1] += 1
     return _view(sessao)
 
 

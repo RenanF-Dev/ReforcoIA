@@ -31,6 +31,8 @@ IAs genéricas entregam o código pronto e eliminam a reflexão crítica do estu
 
 O veredito é decidido pela IA **antes** de escrever as perguntas (o JSON traz `motivo_veredito` primeiro) e é registrado no terminal do servidor, o que facilita a depuração.
 
+**Rodadas por nível:** cada nível pode ser usado até 3 vezes. O botão **Outra pergunta** pede à IA um conteúdo novo no nível atual, e ela recebe o que já foi dito para não repetir. A tela mostra o uso em cada botão de nível ("1 de 3"). Quando as 3 rodadas de um nível acabam, o pedido seguinte já vem no próximo nível. No nível 3, depois das 3 rodadas, o botão é desabilitado. Reenviar o código também gera uma resposta nova, que recomeça no nível 1.
+
 A IA gera as três camadas de uma vez e o servidor as guarda na sessão. Subir de nível não faz nova chamada à IA, e o conteúdo dos níveis ainda não liberados nunca sai do servidor.
 
 ## Estrutura do repositório
@@ -79,12 +81,25 @@ python -m uvicorn backend:app --port 8000
 
 ### Abrindo a interface
 
-Com o servidor rodando, abra o arquivo `frontend/index.html` no navegador (duplo clique). Não há nada para instalar: a tela usa só HTML, CSS e JavaScript simples. A fonte e a biblioteca de realce de sintaxe (highlight.js) vêm de CDN, então é preciso estar online para ver o visual completo.
+Para usar a versão publicada, basta abrir o link da seção [Publicação (Render)](#publicação-render). Para usar a interface com o seu servidor local, com o servidor rodando, sirva a pasta `frontend` em outro terminal e abra o endereço no navegador:
+
+```bash
+cd frontend
+python -m http.server 5500
+# abra http://localhost:5500
+```
+
+Abrir o `frontend/index.html` com duplo clique também funciona, mas nesse caso a tela usa a API publicada no Render e não o servidor local. Não há nada para instalar na interface: a tela usa só HTML, CSS e JavaScript simples. A fonte e a biblioteca de realce de sintaxe (highlight.js) vêm de CDN, então é preciso estar online para ver o visual completo.
 
 - O canto superior direito mostra o estado da conexão: **API online** (com o modelo em uso), **IA sem chave** ou **API offline**.
-- O endereço do backend é escolhido sozinho em `frontend/app.js`: aberta em `localhost` a tela usa `http://localhost:8000`; em qualquer outro lugar (arquivo aberto direto ou site publicado) usa o backend do Render. Para outra porta local, ajuste `API_LOCAL`.
+- O endereço do backend é escolhido sozinho em `frontend/app.js`: aberta em `localhost` (por exemplo, com o `http.server` acima) a tela usa `http://localhost:8000`; em qualquer outro lugar (arquivo aberto direto ou site publicado) usa o backend do Render. Para outra porta local, ajuste `API_LOCAL`.
 
-Uso: cole o código e, se tiver, a mensagem do terminal; clique em **Analisar Código** (ou `Ctrl + Enter`). A análise começa no nível 1. Use os botões 1, 2 e 3 ou **Aumentar Nível de Ajuda** para liberar dica e aprofundamento, e **Já resolvi o bug** para encerrar a sessão.
+Uso:
+1. Cole o código (ele ganha cores de editor, com a linguagem identificada sozinha) e, se tiver, a mensagem do terminal. Clique em **Analisar Código** (ou `Ctrl + Enter`). A análise começa no nível 1.
+2. Use os botões 1, 2 e 3 ou **Aumentar Nível de Ajuda** para liberar dica e aprofundamento. Cada botão mostra quantas das 3 respostas do nível já foram usadas ("1 de 3").
+3. Se ainda tiver dúvida no mesmo nível, clique em **Outra pergunta**: a IA traz um novo ângulo, sem repetir o que já disse.
+4. Corrigiu o código? Cole a versão nova no mesmo campo e clique em **Analisar Código** de novo, sem precisar apagar a mensagem de erro antiga. A IA compara com a versão anterior e, se o problema foi resolvido, mostra os parabéns e marca o bug como resolvido. **Limpar** recomeça do zero.
+5. **Já resolvi o bug** encerra a sessão manualmente.
 
 ## Publicação (Render)
 
@@ -149,6 +164,7 @@ O `.env` **não é versionado**. Se uma chave for exposta por engano, apague-a n
 | GET | `/api/sessoes/{id}` | Consulta a sessão (já filtrada pelo nível) |
 | PUT | `/api/sessoes/{id}/nivel` | Define o nível de ajuda (1 a 3) |
 | POST | `/api/sessoes/{id}/aumentar-nivel` | Sobe um nível (máximo 3) |
+| POST | `/api/sessoes/{id}/outra-pergunta` | Nova resposta da IA no nível atual (até 3 por nível; sobe de nível quando acabam) |
 | POST | `/api/sessoes/{id}/resolvido` | Marca o bug como resolvido |
 
 Exemplo de requisição:
@@ -180,7 +196,9 @@ Exemplo de resposta (nível 1):
     "codigo_correto": false,
     "parabens": ""
   },
-  "bug_resolvido": false
+  "bug_resolvido": false,
+  "rodadas_por_nivel": [1, 0, 0],
+  "rodadas_max": 3
 }
 ```
 
@@ -189,6 +207,7 @@ Exemplo de resposta (nível 1):
 | Código | Significado |
 |---|---|
 | 404 | Sessão inexistente |
+| 409 | Ação não permitida: bug já resolvido ou rodadas do nível máximo esgotadas (`outra-pergunta`) |
 | 422 | Dados inválidos (código vazio ou grande demais) |
 | 502 | Falha ao consultar a IA (sobrecarga, tempo esgotado, resposta inválida) |
 | 503 | Servidor sem `GEMINI_API_KEY` configurada |
@@ -214,6 +233,8 @@ class SessaoTutor:
     resposta_ia: RespostaIA # pergunta_socratica, dica_conceitual, aprofundamento,
                             # codigo_correto, parabens
     bug_resolvido: bool
+    rodadas: list[int]      # respostas usadas em cada nível (máximo 3)
+    historico: list[RespostaIA]  # respostas já mostradas (interno, enviadas à IA)
 ```
 
 As sessões ficam em memória e são perdidas ao reiniciar o servidor.
@@ -233,6 +254,8 @@ As sessões ficam em memória e são perdidas ao reiniciar o servidor.
 | Interface com o fluxo de correção (IA simulada) | Primeira análise sem sessão anterior, reenvio ainda errado sem parabéns, reenvio correto com parabéns e bug resolvido, referência mantida após falha da IA, reinício após Limpar: 38 verificações OK no total |
 | Reenvio do código corrigido com a IA real (`IndexError` em `range(len(n) + 1)`) | Primeira análise sem veredito; no reenvio a IA concluiu `codigo_correto=true`, a tela mostrou só os parabéns e marcou "Bug Resolvido" |
 | Versão publicada no Render (interface + API), de outro computador | Análise com a IA real, os três níveis e o reenvio com parabéns funcionando pelo link público |
+| Rodadas por nível, direto na API (IA simulada) | Contagem por nível, subida automática ao esgotar 3, histórico enviado à IA, 409 no nível máximo e com bug resolvido, 404, e falha da IA sem consumir rodada: 15 verificações OK |
+| Rodadas por nível na interface (IA simulada) | Contador "n de 3" nos botões, botão "Outra pergunta", aviso de subida de nível e botão desabilitado no esgotamento: 51 verificações da interface OK no total |
 | Falha do modelo principal (504) | O backend passou ao modelo reserva e respondeu |
 | `git status` | `.env` fora da lista de arquivos a versionar |
 
@@ -250,6 +273,7 @@ Ainda não testados: o veredito com outros tipos de bug e com reenvios que conti
 
 - Sessões em memória (sem banco de dados).
 - Sem autenticação; CORS aberto para desenvolvimento. Restrinja `allow_origins` antes de publicar.
+- Cada rodada extra é uma chamada à IA (até 9 por problema). Para uma demonstração isso é tranquilo, mas com muitos usuários seria preciso observar o limite diário do plano gratuito.
 - A qualidade das perguntas depende do modelo de IA e do plano gratuito, com limites de uso por minuto e por dia.
 - Os nomes dos modelos do Gemini mudam com frequência e podem exigir ajuste em `GEMINI_MODEL`.
 
@@ -258,13 +282,13 @@ Ainda não testados: o veredito com outros tipos de bug e com reenvios que conti
 Este projeto foi desenvolvido com apoio do Claude (Anthropic) como assistente de programação.
 
 **Onde a IA ajudou**
-- Estrutura inicial do backend em FastAPI, a partir do protótipo da Sprint 1.
+- Estrutura inicial do backend em FastAPI.
 - Redação do prompt restritivo e da camada que remove código das respostas.
 - Integração com a API do Gemini, incluindo tratamento de erros, novas tentativas e modelo reserva.
 - Rascunho do README, dos arquivos de configuração, dos slides da Etapa 2 e o passo a passo da publicação no Render.
 
 **O que foi feito pelo autor**
-- Definição do problema, da visão do produto e dos 3 níveis de ajuda (Sprint 1).
+- Definição do problema, da visão do produto e dos 3 níveis de ajuda.
 - Configuração do ambiente, geração da chave, publicação no Render e execução dos testes.
 - Revisão do código e das respostas da IA, e as decisões do projeto, como usar o Gemini no plano gratuito e remover os exemplos prontos para trabalhar com erros reais.
 
